@@ -100,7 +100,7 @@
 - 結合距離`0.00001`の通常小数表示と入力、指数入力の小数表示への変換、不正な入力の拒否。
 - ON/OFF除去・マスク固定削除・境界結合・アニメーション移行・ポーズ変形の回帰検証。
 
-現在の検証コードは`Mesh Join/Tests/Editor/ValidationRunner.cs`です。Inspectorの項目配置と折りたたみは静的確認、データ・API・参照はUnity上の自動検証です。実際のInspectorをマウスで操作する目視確認は未実施です。元Scene・Prefabの保存は行っていません。
+現在の検証コードは`Tests/MeshJoin/Editor/ValidationRunner.cs`です。Inspectorの項目配置と折りたたみは静的確認、データ・API・参照はUnity上の自動検証です。実際のInspectorをマウスで操作する目視確認は未実施です。元Scene・Prefabの保存は行っていません。
 
 以下は0.1.0時点の詳細記録です。
 

@@ -604,8 +604,8 @@ namespace MofTools.MeshJoin.Tests
             Check(menu.componentMenu == "MofTools/MA Mesh Join by Mof", "Add Componentの英語名");
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(MeshJoin).Assembly);
             Check(package.displayName == "MA Mesh Join by Mof" && package.version == "0.6.5", "MofToolsパッケージ表示とバージョン");
-            string scriptPath = "Packages/" + package.name + "/Mesh Join/Runtime/MeshJoin.cs";
-            string iconPath = "Packages/" + package.name + "/Mesh Join/Editor/Icons/MeshJoin.png";
+            string scriptPath = "Packages/" + package.name + "/Runtime/MeshJoin.cs";
+            string iconPath = "Packages/" + package.name + "/Editor/Icons/MeshJoin.png";
             Check(AssetDatabase.AssetPathToGUID(scriptPath) == "f5094d0c42ae5251ccbbdb59f60ea1fc", "移動後もスクリプトGUIDを維持");
             var importer = AssetImporter.GetAtPath(scriptPath) as MonoImporter;
             Check(importer && AssetDatabase.GetAssetPath(importer.GetIcon()) == iconPath, "コンポーネントアイコン設定");

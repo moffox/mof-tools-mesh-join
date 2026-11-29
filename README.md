@@ -94,10 +94,10 @@ MAのAnimator統合・生成アニメーション・ボーン統合後に処理�
 - 同位置の頂点を含む退化面が結合境界の外にある場合、その面を境界判定から除外し、面・頂点属性・BlendShapeは保持します。結合する境界に接する場合は、安全に対応を確定できないためエラーにします。
 - 他のNDMF拡張がこの処理より後でアニメーションやRendererを変更する場合、その変更との整合は別途検証が必要です。
 
-検証実績は`VALIDATION.md`を参照してください。
+検証実績は[VALIDATION.md](Documentation/VALIDATION.md)を参照してください。
 
 ## アイコン
 
-コンポーネントアイコンはMofToolsが用意した画像で、本体と同じ`LICENSE.md`の利用規約を適用します。`Mesh Join/Editor/Icons/MeshJoin.png`を差し替える場合は既存の.metaとGUIDを維持してください。外部依存の扱いは`THIRD_PARTY_NOTICES.md`に記載しています。
+コンポーネントアイコンはMofToolsが用意した画像で、本体と同じ`LICENSE.md`の利用規約を適用します。`Editor/Icons/MeshJoin.png`を差し替える場合は既存の.metaとGUIDを維持してください。外部依存の扱いは[THIRD_PARTY_NOTICES.md](Documentation/THIRD_PARTY_NOTICES.md)に記載しています。
 
 シーン上のアイコンはプロジェクトごとの初回設定で非表示にします。Inspectorなどのコンポーネントアイコンは維持します。後からUnityのGizmosメニューで手動で表示を有効にした場合、その選択を再読み込み時に上書きしません。

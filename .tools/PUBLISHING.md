@@ -11,7 +11,7 @@ GitHubユーザーは `moffox`、本体リポジトリは `mof-tools-mesh-join`�
 
 ## バージョンを公開する
 
-1. `package.json` のバージョンと `CHANGELOG.md` を確定し、TortoiseGitで対象ファイルだけをCommitします。`.dist` と `.validation` は対象外です。
+1. `package.json` のバージョンと `Documentation/CHANGELOG.md` を確定し、TortoiseGitで対象ファイルだけをCommitします。`.dist` と `.validation` は対象外です。
 2. Windows PowerShell 5.1またはPowerShell 7で本体フォルダーを開き、次を実行します。
 
    ```powershell

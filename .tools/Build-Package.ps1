@@ -1,4 +1,4 @@
-﻿param([string]$OutputDirectory)
+param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
@@ -29,14 +29,14 @@ foreach ($name in @($assetName, 'package.json', 'SHA256SUMS.txt')) {
 }
 
 # Only these production files can enter the distribution. No project or test fixtures are scanned.
-$files = @('package.json', 'package.json.meta', 'Editor.meta', 'Mesh Join.meta',
-    'Mesh Join/Runtime.meta', 'Mesh Join/Editor.meta')
-foreach ($directory in @('Editor', 'Mesh Join/Runtime', 'Mesh Join/Editor')) {
+$files = @('package.json', 'package.json.meta', 'Editor.meta', 'Documentation.meta',
+    'Runtime.meta')
+foreach ($directory in @('Editor', 'Runtime')) {
     $files += Get-ChildItem -LiteralPath (Join-Path $packageRoot $directory) -Recurse -File | ForEach-Object {
         $_.FullName.Substring($packageRoot.Length + 1).Replace('\', '/')
     }
 }
-foreach ($document in @('README.md', 'CHANGELOG.md', 'LICENSE.md', 'THIRD_PARTY_NOTICES.md')) {
+foreach ($document in @('LICENSE.md', 'Documentation/THIRD_PARTY_NOTICES.md')) {
     $files += $document, "$document.meta"
 }
 $files = @($files | Sort-Object -Unique)
