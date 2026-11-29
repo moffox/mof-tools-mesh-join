@@ -1,5 +1,13 @@
 # 検証記録
 
+## 0.6.3 VRCFury SPS 対応の検証 — 2026-11-29
+
+- `Codex-Avatar` の複製で、Unity 2022.3.22f1・VRCFury 1.1526.0 を使用。Unity によるパッケージの取り込みとスクリプトのコンパイルが成功した。
+- Unity 上で `ValidationRunner.cs` の `SpsVertexIds` と `AnimationCases` を実行し、両方が通過した。SPS ベイク済みの頂点番号を初回・後続の結合で保持し、SPS 制御カーブと独立駆動される同名 BlendShape のカーブを統合先へ移行できることを確認した。
+- `Assets/New Scene.unity` の `Chalo1` を VRChat SDK でローカルビルドし、`.vrca` の生成に成功した。SDK の前処理後に `EX_Male_Back` と `EX_Male_Front` が単一の `Body` Renderer に統合された。SPS 用の2スロットで三角形の頂点インデックスがベイク時と一致し、Contact Receiver と SPS 制御カーブが `Body` を参照することを確認した。独立した `Insert-2` と `EX_Male_Front_Insert-2` のカーブも確認した。
+- 検証ログはローカルの `.validation/sps-sdk-build.log`。検証は `0.6.3` の版番号を設定する前に実施した。版更新後は、マニフェスト・配布 URL・変更履歴・テストの期待バージョンの一致を静的に確認した。
+- 検証スイート全体の再実行、版更新後の Unity 再コンパイルと SDK 再ビルド、VRChat へのアップロードとゲーム内での SPS 変形の目視確認は未実施。
+
 ## 0.6.2 接線補完の検証 — 2026-11-29
 
 - Unity 2022.3.22f1 の `Codex-Avatar` で `EX_Male_Back → Body` を結合し、NDMF の手動ベイク後に、統合元の陰影が変わり、片面メッシュの裏側で lilToon の輪郭線が欠ける症状を確認した。
