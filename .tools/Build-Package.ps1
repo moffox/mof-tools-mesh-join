@@ -47,6 +47,8 @@ foreach ($file in $files) {
 if (!$manifest.author.email -or !$manifest.vpmDependencies -or !$manifest.license) { throw '作者・依存関係・ライセンス情報が不足しています。' }
 $manifestJson = ($manifest | ConvertTo-Json -Depth 30) + "`n"
 $encoding = [Text.UTF8Encoding]::new($false)
+# Use the build time so Unity can detect files replaced by a newly built package.
+$archiveTimestamp = [DateTimeOffset]::Now
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $stream = [IO.File]::Open($zipPath, [IO.FileMode]::CreateNew)
 try {
@@ -54,7 +56,7 @@ try {
     try {
         foreach ($file in $files) {
             $entry = $archive.CreateEntry($file, [IO.Compression.CompressionLevel]::Optimal)
-            $entry.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+            $entry.LastWriteTime = $archiveTimestamp
             $bytes = if ($file -eq 'package.json') { $encoding.GetBytes($manifestJson) } else { [IO.File]::ReadAllBytes((Join-Path $packageRoot $file)) }
             $entryStream = $entry.Open()
             try { $entryStream.Write($bytes,0,$bytes.Length) } finally { $entryStream.Dispose() }
