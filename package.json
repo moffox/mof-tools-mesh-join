@@ -1,9 +1,9 @@
 {
   "name": "dev.moftools.mesh-join",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "displayName": "MA Mesh Join by Mof",
   "description": "NDMFによる非破壊の固定メッシュ削除・境界結合",
-  "url": "https://github.com/moffox/mof-tools-mesh-join/releases/download/v0.6.4/dev.moftools.mesh-join-0.6.4.zip",
+  "url": "https://github.com/moffox/mof-tools-mesh-join/releases/download/v0.6.5/dev.moftools.mesh-join-0.6.5.zip",
   "license": "LicenseRef-MofTools",
   "documentationUrl": "https://github.com/moffox/mof-tools-mesh-join#readme",
   "changelogUrl": "https://github.com/moffox/mof-tools-mesh-join/blob/master/CHANGELOG.md",

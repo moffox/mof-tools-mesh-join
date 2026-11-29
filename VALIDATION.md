@@ -1,5 +1,12 @@
 # 検証記録
 
+## 0.6.5 SPS 構成の手動ベイク検証 — 2026-11-30
+
+- `Codex-Avatar` の複製で Unity 2022.3.22f1・VRCFury 1.1526.0 を使用。Unity でコンパイルが通り、Mesh Join の版が `0.6.5` と認識されたことを確認した。
+- `Assets/New Scene.unity` の `Chalo1` に対し、NDMF のメニューが呼ぶ `AvatarProcessor.ManualProcessAvatar` を実行した。SPS ベイクが必要な旨のエラーが先に出て、`Body` に対する2件の結合はいずれも実行されなかった。
+- Unity の `Tools > VRCFury > Build an Editor Test Copy` を実行した。確認用コピーでは `EX_Male_Back` と `EX_Male_Front` が単一の `Body` に統合され、SPS ベイク済みのマテリアル2枠と `Body` を参照する Contact Receiver を確認した。
+- ローカルログは `.validation/sps-manual-0.6.5.log`。検証は Unity Editor 内で実施し、VRChat クライアントでの変形の目視確認は未実施。
+
 ## 0.6.3 VRCFury SPS 対応の検証 — 2026-11-29
 
 - `Codex-Avatar` の複製で、Unity 2022.3.22f1・VRCFury 1.1526.0 を使用。Unity によるパッケージの取り込みとスクリプトのコンパイルが成功した。

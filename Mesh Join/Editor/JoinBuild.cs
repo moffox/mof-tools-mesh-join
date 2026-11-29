@@ -87,7 +87,16 @@ namespace MofTools.MeshJoin.Editor
             var state = context.GetState<JoinState>();
             if (!state.Prepared) throw new InvalidOperationException(JoinLocalization.Text("結合前の参照検査が完了していません。", "The target reference validation has not completed."));
             if (state.Entries.Count == 0) return;
-            foreach (var component in context.AvatarRootObject.GetComponentsInChildren<MonoBehaviour>(true))
+            state.PlugRenderers.UnionWith(FindPlugRenderers(context.AvatarRootObject));
+            foreach (var entry in state.Entries)
+                if (state.PlugRenderers.Contains(entry.Source) || state.PlugRenderers.Contains(entry.Target))
+                    state.DeferredTargets.Add(entry.Target);
+            ExecuteEntries(context, state, false);
+        }
+
+        private static IEnumerable<SkinnedMeshRenderer> FindPlugRenderers(GameObject root)
+        {
+            foreach (var component in root.GetComponentsInChildren<MonoBehaviour>(true))
             {
                 if (!component || component.GetType().FullName != "VF.Component.VRCFuryHapticPlug") continue;
                 using (var serialized = new SerializedObject(component))
@@ -96,20 +105,34 @@ namespace MofTools.MeshJoin.Editor
                     if (renderers == null || !renderers.isArray) continue;
                     for (int i = 0; i < renderers.arraySize; i++)
                         if (renderers.GetArrayElementAtIndex(i).objectReferenceValue is SkinnedMeshRenderer renderer)
-                            state.PlugRenderers.Add(renderer);
+                            yield return renderer;
                 }
             }
-            foreach (var entry in state.Entries)
-                if (state.PlugRenderers.Contains(entry.Source) || state.PlugRenderers.Contains(entry.Target))
-                    state.DeferredTargets.Add(entry.Target);
-            ExecuteEntries(context, state, false);
         }
 
         internal static void ExecuteAfterSps(BuildContext context)
         {
             var state = context.GetState<JoinState>();
-            if (state.DeferredTargets.Count > 0) ExecuteEntries(context, state, true);
+            if (state.DeferredTargets.Count == 0) return;
+
+            // Check before changing any of the meshes queued for the post-SPS pass.
+            var root = context.AvatarRootObject;
+            if (!HasVrcFuryBuildMarker(root))
+            {
+                var pendingRenderers = new HashSet<SkinnedMeshRenderer>(FindPlugRenderers(root));
+                if (state.Entries.Any(e => state.DeferredTargets.Contains(e.Target) &&
+                    (pendingRenderers.Contains(e.Source) || pendingRenderers.Contains(e.Target))))
+                    throw new InvalidOperationException(SpsBakeRequiredMessage());
+            }
+            ExecuteEntries(context, state, true);
         }
+
+        private static bool HasVrcFuryBuildMarker(GameObject root) =>
+            root.GetComponents<MonoBehaviour>().Any(c => c && c.GetType().FullName == "VF.Model.VRCFuryTest");
+
+        private static string SpsBakeRequiredMessage() => JoinLocalization.Text(
+            "SPS Plugのベイクが必要なため、対象メッシュの結合を開始できません。確認用コピーは Tools > VRCFury > Build an Editor Test Copy で作成してください。",
+            "The affected meshes require SPS baking before they can be joined. Use Tools > VRCFury > Build an Editor Test Copy to create a preview copy.");
 
         private static void ExecuteEntries(BuildContext context, JoinState state, bool afterSps)
         {
@@ -200,12 +223,12 @@ namespace MofTools.MeshJoin.Editor
                         iterator.propertyPath.StartsWith("configureTpsMesh.Array.data[", StringComparison.Ordinal))
                     {
                         // Some SDK paths retain editor-only components until the final strip.
-                        if (root.GetComponents<MonoBehaviour>().Any(c => c && c.GetType().FullName == "VF.Model.VRCFuryTest"))
+                        if (HasVrcFuryBuildMarker(root))
                         {
                             contactTargets.Add((component, iterator.propertyPath));
                             continue;
                         }
-                        throw new InvalidOperationException(JoinLocalization.Text("SPS Plugのベイクがまだ実行されていません。VRCFuryが有効なVRChat SDKビルドで確認してください。", "The SPS Plug has not been baked. Use the VRChat SDK build pipeline with VRCFury enabled."));
+                        throw new InvalidOperationException(SpsBakeRequiredMessage());
                     }
 #if MOFTOOLS_VRC_AVATARS
                     if (component is VRCAvatarDescriptor && obj == entry.Source &&
