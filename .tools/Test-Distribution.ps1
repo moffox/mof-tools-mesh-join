@@ -1,4 +1,4 @@
-﻿param([string]$PackageDirectory)
+param([string]$PackageDirectory)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
@@ -40,7 +40,7 @@ try {
     }
 } finally { $zip.Dispose() }
 Check ($manifest.author.email -ceq 'github-moffox@outlook.jp') '公開メールが違います。'
-Check ($manifest.displayName -ceq 'MA Mesh Join by Mof') 'VCC表示名が違います。'
+Check ($manifest.displayName -ceq 'Moftools - Mesh Join') 'VCC表示名が違います。'
 Check ($manifest.license -ceq 'LicenseRef-MofTools') 'SPDXカスタムライセンス識別子が違います。'
 Check ($manifest.url -ceq "https://github.com/moffox/mof-tools-mesh-join/releases/download/v$($manifest.version)/$($manifest.name)-$($manifest.version).zip") '配布URLが違います。'
 $expectedHash = ((Get-Content -LiteralPath (Join-Path $PackageDirectory 'SHA256SUMS.txt') -Raw).Split(' '))[0]
