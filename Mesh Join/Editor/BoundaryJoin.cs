@@ -12,6 +12,7 @@ namespace MofTools.MeshJoin.Editor
         internal Transform[] Bones;
         internal int[] TargetSlots, SourceSlots;
         internal Dictionary<string, float> InitialWeights;
+        internal Dictionary<string, string> SourceShapeNames;
         internal int MatchedVertices, UnmatchedVertices, WeldedVertices;
         internal Vector3[] SeamPositions;
         internal int PreservedDegenerateFaces;
@@ -19,9 +20,12 @@ namespace MofTools.MeshJoin.Editor
 
     internal static class BoundaryJoin
     {
-        internal static JoinResult Merge(SkinnedMeshRenderer target, SkinnedMeshRenderer source, MeshJoin settings)
+        internal static JoinResult Merge(SkinnedMeshRenderer target, SkinnedMeshRenderer source, MeshJoin settings,
+            bool keepSourceIds = false, bool keepTargetIds = false, Dictionary<string, string> sourceShapeNames = null)
         {
             var body = JoinMesh.Read(target); var part = JoinMesh.Read(source);
+            foreach (var shape in part.Shapes)
+                if (sourceShapeNames != null && sourceShapeNames.TryGetValue(shape.Name, out var renamed)) shape.Name = renamed;
             foreach (var bone in body.Bones.Concat(part.Bones).Distinct())
                 if (source.transform.IsChildOf(bone) != target.transform.IsChildOf(bone))
                     throw new InvalidOperationException(JoinLocalization.Text("片側のRenderer自身がボーン配下にあり、ポーズで結合基準が変わる構成です。Rendererは共通の非変形階層へ配置してください。ボーンのポーズをメッシュへ焼き込む処理は行いません。", "Only one Renderer is parented under a bone, making its join reference pose-dependent. Place both Renderers under a common non-deforming hierarchy. Bone poses are not baked into the mesh."));
@@ -120,6 +124,7 @@ namespace MofTools.MeshJoin.Editor
             var names = body.Shapes.Select(s => s.Name).Concat(part.Shapes.Select(s => s.Name)).Distinct().ToArray();
             foreach (string name in names)
             {
+                bool otherControlOwnsSeam = sourceShapeNames != null && sourceShapeNames.ContainsKey(name);
                 var bs = body.Shapes.FirstOrDefault(s => s.Name == name); var ps = part.Shapes.FirstOrDefault(s => s.Name == name);
                 var shape = new JoinMesh.Shape { Name = name };
                 var frameWeights = (bs?.Frames.Select(f => f.Weight) ?? Enumerable.Empty<float>()).Concat(ps?.Frames.Select(f => f.Weight) ?? Enumerable.Empty<float>()).Distinct().OrderBy(w => w);
@@ -132,12 +137,14 @@ namespace MofTools.MeshJoin.Editor
                         int winner = ps != null ? offset + pt.Groups[pair.Key][0] : bt.Groups[pair.Value][0];
                         foreach (int i in bt.Groups[pair.Value].Concat(pt.Groups[pair.Key].Select(i => offset + i)))
                         {
-                            frame.Position[i] = frame.Position[winner]; frame.Normal[i] = frame.Normal[winner];
+                            // On a split control the source shape alone owns the seam, as for an ordinary shared shape.
+                            frame.Position[i] = otherControlOwnsSeam ? Vector3.zero : frame.Position[winner];
+                            frame.Normal[i] = otherControlOwnsSeam ? Vector3.zero : frame.Normal[winner];
                             // Tangents remain specific to each UV island, including handedness.
                             if (output.Tangents.Length == count)
                             {
                                 Vector3 baseTangent = output.Tangents[i];
-                                frame.Tangent[i] = Vector3.ProjectOnPlane(baseTangent + frame.Tangent[i], (output.Normals[i] + frame.Normal[i]).normalized).normalized - baseTangent;
+                                frame.Tangent[i] = otherControlOwnsSeam ? Vector3.zero : Vector3.ProjectOnPlane(baseTangent + frame.Tangent[i], (output.Normals[i] + frame.Normal[i]).normalized).normalized - baseTangent;
                             }
                         }
                     }
@@ -162,22 +169,28 @@ namespace MofTools.MeshJoin.Editor
             }
             var result = new JoinResult { TargetSlots = MapSlots(target, body, 0), SourceSlots = MapSlots(source, part, offset), InitialWeights = new Dictionary<string, float>() };
             result.SeamPositions = match.Keys.Select(g => output.Positions[offset + pt.Groups[g][0]]).ToArray();
-            foreach (string name in names)
-            {
-                int index = source.sharedMesh.GetBlendShapeIndex(name);
-                result.InitialWeights[name] = index >= 0 ? source.GetBlendShapeWeight(index) : target.GetBlendShapeWeight(target.sharedMesh.GetBlendShapeIndex(name));
-            }
+            result.SourceShapeNames = sourceShapeNames;
+            for (int i = 0; i < body.Shapes.Count; i++) result.InitialWeights[body.Shapes[i].Name] = target.GetBlendShapeWeight(i);
+            for (int i = 0; i < part.Shapes.Count; i++) result.InitialWeights[part.Shapes[i].Name] = source.GetBlendShapeWeight(i);
             // Only corresponding seam vertices can actually collapse. Attribute differences retain splits.
             var remap = Enumerable.Range(0, count).ToArray();
             foreach (var pair in match)
             {
-                var candidates = bt.Groups[pair.Value].Concat(pt.Groups[pair.Key].Select(i => offset + i)).ToArray();
+                var bodyIndices = bt.Groups[pair.Value];
+                var partIndices = pt.Groups[pair.Key].Select(i => offset + i);
+                var candidates = (keepSourceIds ? partIndices.Concat(bodyIndices) : bodyIndices.Concat(partIndices)).ToArray();
                 for (int i = 0; i < candidates.Length; i++)
+                {
+                    if (candidates[i] >= offset ? keepSourceIds : keepTargetIds) continue;
                     for (int j = 0; j < i; j++)
                         if (AttributesEqual(output, candidates[i], candidates[j])) { remap[candidates[i]] = remap[candidates[j]]; result.WeldedVertices++; break; }
+                }
             }
             foreach (var triangles in output.Triangles) for (int i = 0; i < triangles.Length; i++) triangles[i] = remap[triangles[i]];
-            Compact(output);
+            // SPS bake textures use SV_VertexID. Even unreferenced vertices occupy a slot.
+            var prefix = keepSourceIds ? Enumerable.Range(offset, part.Count) :
+                keepTargetIds ? Enumerable.Range(0, body.Count) : Enumerable.Empty<int>();
+            Compact(output, prefix);
             result.Mesh = output.Write(target.sharedMesh.name + " (MofTools Join)"); result.Bones = output.Bones; result.Materials = materials.ToArray();
             result.MatchedVertices = match.Count; result.UnmatchedVertices = partGroups.Count - match.Count;
             result.PreservedDegenerateFaces = bt.DegenerateFaceCount + pt.DegenerateFaceCount;
@@ -208,9 +221,10 @@ namespace MofTools.MeshJoin.Editor
                 if (!f.Position[a].Equals(f.Position[b]) || !f.Normal[a].Equals(f.Normal[b]) || !f.Tangent[a].Equals(f.Tangent[b])) return false;
             return true;
         }
-        private static void Compact(JoinMesh mesh)
+        private static void Compact(JoinMesh mesh, IEnumerable<int> prefix)
         {
-            var used = mesh.Triangles.SelectMany(t => t).Distinct().OrderBy(i => i).ToArray();
+            var referenced = mesh.Triangles.SelectMany(t => t).Distinct().OrderBy(i => i);
+            var used = prefix.Union(referenced).ToArray();
             var map = new int[mesh.Count]; for (int i = 0; i < used.Length; i++) map[used[i]] = i;
             T[] Select<T>(T[] array) => array.Length == 0 ? array : used.Select(i => array[i]).ToArray();
             mesh.Positions = Select(mesh.Positions); mesh.Normals = Select(mesh.Normals); mesh.Tangents = Select(mesh.Tangents); mesh.Colors = Select(mesh.Colors); mesh.Weights = Select(mesh.Weights);

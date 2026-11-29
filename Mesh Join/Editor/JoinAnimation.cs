@@ -20,8 +20,32 @@ namespace MofTools.MeshJoin.Editor
             internal ObjectReferenceKeyframe[] ObjectKeys;
         }
 
+        internal static Dictionary<string, string> SeparateDrivenShapes(AnimatorServicesContext services, SkinnedMeshRenderer target, SkinnedMeshRenderer source)
+        {
+            HashSet<string> Driven(SkinnedMeshRenderer renderer)
+            {
+                var paths = new HashSet<string>(services.ObjectPathRemapper.GetAllPathsForObject(renderer.gameObject));
+                paths.Add(services.ObjectPathRemapper.GetVirtualPathForObject(renderer.gameObject));
+                return new HashSet<string>(services.ControllerContext.Controllers.Values.SelectMany(c => c.AllReachableNodes())
+                    .OfType<VirtualClip>().Distinct().SelectMany(c => c.GetFloatCurveBindings())
+                    .Where(b => paths.Contains(b.path) && typeof(Renderer).IsAssignableFrom(b.type) && b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal))
+                    .Select(b => b.propertyName.Substring("blendShape.".Length)).Where(n => renderer.sharedMesh.GetBlendShapeIndex(n) >= 0));
+            }
+            var occupied = new HashSet<string>(new[] { target.sharedMesh, source.sharedMesh }
+                .SelectMany(m => Enumerable.Range(0, m.blendShapeCount).Select(m.GetBlendShapeName)));
+            var names = new Dictionary<string, string>();
+            foreach (string name in Driven(source).Intersect(Driven(target)).OrderBy(n => n, StringComparer.Ordinal))
+            {
+                string prefix = source.name + "_" + name;
+                string available = prefix;
+                for (int i = 2; !occupied.Add(available); i++) available = prefix + "_" + i;
+                names.Add(name, available);
+            }
+            return names;
+        }
+
         internal static void Rewrite(AnimatorServicesContext services, SkinnedMeshRenderer target, SkinnedMeshRenderer source, JoinResult result,
-            MaterialAnimationMode materialAnimation = MaterialAnimationMode.DoNotOverwrite)
+            MaterialAnimationMode materialAnimation = MaterialAnimationMode.DoNotOverwrite, bool sourceSps = false)
         {
             if (!Enum.IsDefined(typeof(MaterialAnimationMode), materialAnimation))
                 throw new InvalidOperationException(JoinLocalization.Text("マテリアルのアニメーション設定が不正です。", "Invalid material animation setting."));
@@ -93,7 +117,21 @@ namespace MofTools.MeshJoin.Editor
                 var next = binding; next.path = destination; next.type = typeof(SkinnedMeshRenderer);
                 if (binding.propertyName.StartsWith("blendShape.", StringComparison.Ordinal))
                 {
-                    string name = binding.propertyName.Substring("blendShape.".Length);
+                    string originalName = binding.propertyName.Substring("blendShape.".Length);
+                    string name = originalName;
+                    if (fromSource && result.SourceShapeNames != null && result.SourceShapeNames.TryGetValue(name, out var renamed))
+                    {
+                        name = renamed;
+                        next.propertyName = "blendShape." + renamed;
+                    }
+                    // Post-bake controllers can retain bindings with no matching shape.
+                    // Moving one could start driving an unrelated same-named shape on Body.
+                    if (result.SourceShapeNames != null && (fromSource ? source : target).sharedMesh.GetBlendShapeIndex(originalName) < 0)
+                    {
+                        if (fromSource || result.Mesh.GetBlendShapeIndex(name) >= 0)
+                            edits.Add(new Edit { Clip = clip, Old = binding, Remove = true, ObjectCurve = objectCurve });
+                        return;
+                    }
                     if (result.Mesh.GetBlendShapeIndex(name) < 0) throw new InvalidOperationException(JoinLocalization.Text($"アニメーションが存在しないBlendShape「{name}」を参照しています。", $"An animation references a missing BlendShape: {name}."));
                 }
                 else
@@ -107,7 +145,9 @@ namespace MofTools.MeshJoin.Editor
                     }
                     else if (binding.propertyName.StartsWith("material.", StringComparison.Ordinal))
                     {
-                        if (materialAnimation == MaterialAnimationMode.DoNotOverwrite)
+                        // The generated SPS controller drives the baked plug material on its new renderer.
+                        bool spsControl = sourceSps && binding.propertyName.StartsWith("material._SPS_", StringComparison.Ordinal);
+                        if (!spsControl && materialAnimation == MaterialAnimationMode.DoNotOverwrite)
                         {
                             if (fromSource) edits.Add(new Edit { Clip = clip, Old = binding, Remove = true, ObjectCurve = objectCurve });
                             return;

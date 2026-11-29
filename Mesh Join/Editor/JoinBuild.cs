@@ -27,6 +27,9 @@ namespace MofTools.MeshJoin.Editor
                 .BeforePlugin("nadena.dev.modular-avatar.late-transform-stages")
                 .WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run(JoinLocalization.Text("固定削除とメッシュ境界結合", "Delete faces and join mesh boundaries"), JoinBuild.Execute)
                     .PreviewingWith(new FaceDeletionPreview()));
+            InPhase(BuildPhase.Optimizing).BeforePlugin("com.anatawa12.avatar-optimizer")
+                .WithRequiredExtension(typeof(AnimatorServicesContext), s => s.Run(
+                    JoinLocalization.Text("SPSベイク後のメッシュ境界結合", "Join mesh boundaries after SPS baking"), JoinBuild.ExecuteAfterSps));
         }
     }
 
@@ -34,6 +37,8 @@ namespace MofTools.MeshJoin.Editor
     {
         internal readonly List<JoinEntry> Entries = new List<JoinEntry>();
         internal readonly Dictionary<SkinnedMeshRenderer, int[]> MaterialMaps = new Dictionary<SkinnedMeshRenderer, int[]>();
+        internal readonly HashSet<SkinnedMeshRenderer> PlugRenderers = new HashSet<SkinnedMeshRenderer>();
+        internal readonly HashSet<SkinnedMeshRenderer> DeferredTargets = new HashSet<SkinnedMeshRenderer>();
         internal bool Prepared;
     }
     internal sealed class JoinEntry
@@ -81,29 +86,72 @@ namespace MofTools.MeshJoin.Editor
         {
             var state = context.GetState<JoinState>();
             if (!state.Prepared) throw new InvalidOperationException(JoinLocalization.Text("結合前の参照検査が完了していません。", "The target reference validation has not completed."));
+            if (state.Entries.Count == 0) return;
+            foreach (var component in context.AvatarRootObject.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (!component || component.GetType().FullName != "VF.Component.VRCFuryHapticPlug") continue;
+                using (var serialized = new SerializedObject(component))
+                {
+                    var renderers = serialized.FindProperty("configureTpsMesh");
+                    if (renderers == null || !renderers.isArray) continue;
+                    for (int i = 0; i < renderers.arraySize; i++)
+                        if (renderers.GetArrayElementAtIndex(i).objectReferenceValue is SkinnedMeshRenderer renderer)
+                            state.PlugRenderers.Add(renderer);
+                }
+            }
             foreach (var entry in state.Entries)
+                if (state.PlugRenderers.Contains(entry.Source) || state.PlugRenderers.Contains(entry.Target))
+                    state.DeferredTargets.Add(entry.Target);
+            ExecuteEntries(context, state, false);
+        }
+
+        internal static void ExecuteAfterSps(BuildContext context)
+        {
+            var state = context.GetState<JoinState>();
+            if (state.DeferredTargets.Count > 0) ExecuteEntries(context, state, true);
+        }
+
+        private static void ExecuteEntries(BuildContext context, JoinState state, bool afterSps)
+        {
+            foreach (var entry in state.Entries.Where(e => state.DeferredTargets.Contains(e.Target) == afterSps))
             {
                 if (!entry.Source || !entry.Target || !entry.Settings) throw new InvalidOperationException(JoinLocalization.Text("先行プラグインによって統合対象が削除されました。", "An earlier plugin removed a mesh join object."));
                 ValidateSourceComponents(entry);
-                ValidateReferences(context.AvatarRootObject, entry);
                 var settings = entry.Settings; var source = entry.Source; var target = entry.Target;
+                bool sourceSps = afterSps && state.PlugRenderers.Contains(source);
+                bool targetSps = afterSps && state.PlugRenderers.Contains(target);
+                if (sourceSps && targetSps)
+                    throw new InvalidOperationException(JoinLocalization.Text("別々のSPS対象を同じRendererへ統合すると、両方のベイク頂点番号と独立したSPS制御を保持できません。", "Two separately baked SPS renderers cannot share vertex IDs and independent SPS controls on one renderer."));
+                var contactTargets = ValidateReferences(context.AvatarRootObject, entry, sourceSps);
                 int originalSlot = settings.MaterialSlot;
                 var slots = state.MaterialMaps[target];
                 if (settings.DeleteFaces && (originalSlot < 0 || originalSlot >= slots.Length)) throw new InvalidOperationException(JoinLocalization.Text("削除する元マテリアルスロットが範囲外です。", "The original material slot selected for deletion is out of range."));
                 JoinResult result;
+                var animator = context.Extension<AnimatorServicesContext>();
+                var names = sourceSps || targetSps ? JoinAnimation.SeparateDrivenShapes(animator, target, source) : null;
                 try
                 {
                     if (settings.DeleteFaces) settings.MaterialSlot = slots[originalSlot];
-                    result = BoundaryJoin.Merge(target, source, settings);
+                    result = BoundaryJoin.Merge(target, source, settings, sourceSps, targetSps, names);
                 }
                 finally { settings.MaterialSlot = originalSlot; }
                 try
                 {
-                    JoinAnimation.Rewrite(context.Extension<AnimatorServicesContext>(), target, source, result, settings.MaterialAnimation);
-                    UpdateDescriptor(context.AvatarRootObject, source, target, result.Mesh);
+                    JoinAnimation.Rewrite(animator, target, source, result, settings.MaterialAnimation, sourceSps);
+                    UpdateDescriptor(context.AvatarRootObject, source, target, result);
                     target.sharedMesh = result.Mesh; target.bones = result.Bones; target.sharedMaterials = result.Materials;
                     foreach (var weight in result.InitialWeights) target.SetBlendShapeWeight(result.Mesh.GetBlendShapeIndex(weight.Key), weight.Value);
-                    ApplyRendererSettings(source, target);
+                    if (!targetSps) ApplyRendererSettings(source, target);
+                    if (sourceSps)
+                    {
+                        foreach (var reference in contactTargets)
+                        {
+                            using var serialized = new SerializedObject(reference.receiver);
+                            serialized.FindProperty(reference.path).objectReferenceValue = target;
+                            serialized.ApplyModifiedPropertiesWithoutUndo();
+                        }
+                        state.PlugRenderers.Add(target);
+                    }
                     state.MaterialMaps[target] = slots.Select(i => result.TargetSlots[i]).ToArray();
                     context.AssetSaver.SaveAsset(result.Mesh);
                     Debug.Log(JoinLocalization.Text($"MofTools: {source.name} → {target.name}: 境界{result.MatchedVertices}頂点、実結合{result.WeldedVertices}頂点。", $"MofTools: {source.name} → {target.name}: {result.MatchedVertices} boundary vertices matched, {result.WeldedVertices} vertices physically welded."), target);
@@ -129,17 +177,36 @@ namespace MofTools.MeshJoin.Editor
             if (entry.Source.GetComponent<Cloth>()) throw new InvalidOperationException(JoinLocalization.Text("Clothのあるメッシュには対応していません。", "Meshes with Cloth are not supported."));
         }
 
-        private static void ValidateReferences(GameObject root, JoinEntry entry)
+        private static List<(Component receiver, string path)> ValidateReferences(GameObject root, JoinEntry entry, bool sourceSps)
         {
+            var contactTargets = new List<(Component, string)>();
             foreach (var component in root.GetComponentsInChildren<Component>(true))
             {
                 if (!component || component is Transform || component.gameObject == entry.Source.gameObject || component is AvatarTagComponent || component is MeshJoin) continue;
-                var so = new SerializedObject(component); var iterator = so.GetIterator();
+                using var so = new SerializedObject(component); var iterator = so.GetIterator();
                 while (iterator.Next(true))
                 {
                     if (iterator.propertyType != SerializedPropertyType.ObjectReference) continue;
                     var obj = iterator.objectReferenceValue;
                     if (obj != entry.Source && obj != entry.Source.gameObject && obj != entry.Source.transform) continue;
+                    if (sourceSps && obj == entry.Source &&
+                        component.GetType().FullName == "VRC.SDK3.Dynamics.Contact.Components.VRCContactReceiver" &&
+                        iterator.propertyPath.StartsWith("shaderTargetRenderers.Array.data[", StringComparison.Ordinal))
+                    {
+                        contactTargets.Add((component, iterator.propertyPath));
+                        continue;
+                    }
+                    if (sourceSps && obj == entry.Source && component.GetType().FullName == "VF.Component.VRCFuryHapticPlug" &&
+                        iterator.propertyPath.StartsWith("configureTpsMesh.Array.data[", StringComparison.Ordinal))
+                    {
+                        // Some SDK paths retain editor-only components until the final strip.
+                        if (root.GetComponents<MonoBehaviour>().Any(c => c && c.GetType().FullName == "VF.Model.VRCFuryTest"))
+                        {
+                            contactTargets.Add((component, iterator.propertyPath));
+                            continue;
+                        }
+                        throw new InvalidOperationException(JoinLocalization.Text("SPS Plugのベイクがまだ実行されていません。VRCFuryが有効なVRChat SDKビルドで確認してください。", "The SPS Plug has not been baked. Use the VRChat SDK build pipeline with VRCFury enabled."));
+                    }
 #if MOFTOOLS_VRC_AVATARS
                     if (component is VRCAvatarDescriptor && obj == entry.Source &&
                         (iterator.propertyPath == "VisemeSkinnedMesh" || iterator.propertyPath == "customEyeLookSettings.eyelidsSkinnedMesh")) continue;
@@ -147,14 +214,24 @@ namespace MofTools.MeshJoin.Editor
                     throw new InvalidOperationException(JoinLocalization.Text($"削除する統合元への未対応参照: {component.name}/{component.GetType().Name}.{iterator.propertyPath}。元オブジェクトは削除しません。", $"Unsupported reference to the source: {component.name}/{component.GetType().Name}.{iterator.propertyPath}. The source object will not be removed."));
                 }
             }
+            return contactTargets;
         }
 
-        private static void UpdateDescriptor(GameObject root, SkinnedMeshRenderer source, SkinnedMeshRenderer target, Mesh mesh)
+        private static void UpdateDescriptor(GameObject root, SkinnedMeshRenderer source, SkinnedMeshRenderer target, JoinResult result)
         {
 #if MOFTOOLS_VRC_AVATARS
             foreach (var descriptor in root.GetComponentsInChildren<VRCAvatarDescriptor>(true))
             {
-                if (descriptor.VisemeSkinnedMesh == source) descriptor.VisemeSkinnedMesh = target;
+                string SourceName(string name) => name != null && result.SourceShapeNames != null && result.SourceShapeNames.TryGetValue(name, out var renamed) ? renamed : name;
+                if (descriptor.VisemeSkinnedMesh == source)
+                {
+                    descriptor.VisemeSkinnedMesh = target;
+                    if (result.SourceShapeNames?.Count > 0)
+                    {
+                        descriptor.MouthOpenBlendShapeName = SourceName(descriptor.MouthOpenBlendShapeName);
+                        if (descriptor.VisemeBlendShapes != null) descriptor.VisemeBlendShapes = descriptor.VisemeBlendShapes.Select(SourceName).ToArray();
+                    }
+                }
                 if (descriptor.customEyeLookSettings.eyelidsSkinnedMesh != source && descriptor.customEyeLookSettings.eyelidsSkinnedMesh != target) continue;
                 var previous = descriptor.customEyeLookSettings.eyelidsSkinnedMesh.sharedMesh;
                 var indices = descriptor.customEyeLookSettings.eyelidsBlendshapes;
@@ -162,7 +239,9 @@ namespace MofTools.MeshJoin.Editor
                     if (indices[i] >= 0)
                     {
                         if (indices[i] >= previous.blendShapeCount) throw new InvalidOperationException(JoinLocalization.Text("まぶたのBlendShape番号が範囲外です。", "An eyelid BlendShape index is out of range."));
-                        indices[i] = mesh.GetBlendShapeIndex(previous.GetBlendShapeName(indices[i]));
+                        var name = previous.GetBlendShapeName(indices[i]);
+                        if (descriptor.customEyeLookSettings.eyelidsSkinnedMesh == source) name = SourceName(name);
+                        indices[i] = result.Mesh.GetBlendShapeIndex(name);
                     }
                 descriptor.customEyeLookSettings.eyelidsSkinnedMesh = target;
             }

@@ -43,6 +43,7 @@ namespace MofTools.MeshJoin.Tests
             {
                 RunCase("UI設定・言語・アイコン・パッケージ配置", InterfaceSettings);
                 RunCase("境界・UV・法線・ウェイト・BlendShape", Synthetic);
+                RunCase("SPSベイク済みの頂点番号を結合後も保持", SpsVertexIds);
                 RunCase("不足する接線の補完と既存接線の保持", MissingTangents);
                 RunCase("距離外・曖昧参照・Cutter二重処理", Rejections);
                 RunCase("削除で新しくできた切り口への限定", CutBoundary);
@@ -140,6 +141,31 @@ namespace MofTools.MeshJoin.Tests
             second.Target.Set(plainTarget.gameObject);
             var plain = BoundaryJoin.Merge(plainTarget, part2, second); Own(plain.Mesh);
             Check(plain.Mesh.vertexCount == 6 && plain.WeldedVertices == 2, "属性共通の境界は実際に頂点を統合");
+        }
+
+        private static void SpsVertexIds()
+        {
+            var root = Root();
+            var body = Quad(root, "Body", 0, false);
+            var plug = Quad(root, "Plug", 1, false);
+            var join = plug.gameObject.AddComponent<MeshJoin>();
+            var bakedPositions = plug.sharedMesh.vertices;
+            var bakedTriangles = plug.sharedMesh.triangles;
+            var result = BoundaryJoin.Merge(body, plug, join, keepSourceIds: true);
+            Own(result.Mesh);
+            Check(result.Mesh.vertices.Take(bakedPositions.Length).SequenceEqual(bakedPositions), "Plugのベイク頂点番号を維持");
+            Check(result.Mesh.GetTriangles(result.SourceSlots[0]).SequenceEqual(bakedTriangles), "Plugの描画頂点番号を維持");
+            Check(result.WeldedVertices == 2, "SPSの境界も一致する頂点は物理結合");
+
+            body.sharedMesh = result.Mesh;
+            body.bones = result.Bones;
+            body.sharedMaterials = result.Materials;
+            var next = Quad(root, "Next", 2, false);
+            var nextJoin = next.gameObject.AddComponent<MeshJoin>();
+            var subsequent = BoundaryJoin.Merge(body, next, nextJoin, keepTargetIds: true);
+            Own(subsequent.Mesh);
+            Check(subsequent.Mesh.GetTriangles(subsequent.TargetSlots[result.SourceSlots[0]]).SequenceEqual(bakedTriangles),
+                "同じBodyへの後続結合でもPlugのベイク頂点番号を維持");
         }
 
         private static void MissingTangents()
@@ -378,14 +404,25 @@ namespace MofTools.MeshJoin.Tests
                 var bodyActive = EditorCurveBinding.FloatCurve("AnimatedBody",typeof(GameObject),"m_IsActive"); clip.SetFloatCurve(bodyActive, AnimationCurve.Constant(0,1,1));
                 var slotBinding = EditorCurveBinding.PPtrCurve("AnimatedPart",typeof(SkinnedMeshRenderer),"m_Materials.Array.data[0]");
                 clip.SetObjectCurve(slotBinding, new[] { new ObjectReferenceKeyframe { time = 0, value = source.sharedMaterial } });
-                JoinAnimation.Rewrite(services,target,source,result);
+                var spsBinding = EditorCurveBinding.FloatCurve("AnimatedPart", typeof(SkinnedMeshRenderer), "material._SPS_ObjectEnabled");
+                clip.SetFloatCurve(spsBinding, AnimationCurve.Constant(0, 1, 1));
+                JoinAnimation.Rewrite(services,target,source,result,sourceSps: true);
+                Check(clip.GetFloatCurveBindings().Any(b => b.path == "AnimatedBody" && b.propertyName == spsBinding.propertyName),
+                    "マテリアルを上書きしない設定でもSPS制御を移行");
                 Check(!clip.GetFloatCurveBindings().Any(b => b.path == "AnimatedPart"), "追加側ON/OFFを除去");
                 Check(clip.GetFloatCurve(bodyActive) != null, "統合先ON/OFF維持");
                 Check(clip.GetFloatCurveBindings().Any(b => b.path == "AnimatedBody" && b.propertyName == "blendShape.Same"), "BlendShapeパス移行");
                 Check(clip.GetObjectCurveBindings().Any(b => b.path == "AnimatedBody" && b.propertyName == "m_Materials.Array.data[0]"), "マテリアル差し替え移行");
                 var conflict = AddClip("IndependentSource"); conflict.SetFloatCurve(shapeBinding,AnimationCurve.Constant(0,1,20));
                 Throws(() => JoinAnimation.Rewrite(services,target,source,result), "異なる元Rendererの同名アニメーション競合");
-                conflict.SetFloatCurve(shapeBinding,null);
+                var names = JoinAnimation.SeparateDrivenShapes(services, target, source);
+                Check(names.TryGetValue("Same", out var renamed), "独立駆動の同名形状を検出");
+                var separated = BoundaryJoin.Merge(target, source, join, keepSourceIds: true, sourceShapeNames: names);
+                Own(separated.Mesh);
+                Check(separated.Mesh.GetBlendShapeIndex("Same") >= 0 && separated.Mesh.GetBlendShapeIndex(renamed) >= 0, "SPS結合で両側の形状を保持");
+                JoinAnimation.Rewrite(services,target,source,separated,sourceSps: true);
+                Check(conflict.GetFloatCurveBindings().Any(b => b.path == "AnimatedBody" && b.propertyName == "blendShape." + renamed), "独立した追加側カーブを別の形状へ移行");
+                conflict.SetFloatCurve(EditorCurveBinding.FloatCurve("AnimatedBody", typeof(SkinnedMeshRenderer), "blendShape." + renamed), null);
                 var material = EditorCurveBinding.PPtrCurve("AnimatedPart",typeof(SkinnedMeshRenderer),"m_Materials.Array.data[0]");
                 conflict.SetObjectCurve(material,new[] { new ObjectReferenceKeyframe { time = 0, value = source.sharedMaterial } });
                 Throws(() => JoinAnimation.Rewrite(services,target,source,result), "マテリアル差し替え競合");
@@ -566,7 +603,7 @@ namespace MofTools.MeshJoin.Tests
             var menu = (AddComponentMenu)Attribute.GetCustomAttribute(typeof(MeshJoin),typeof(AddComponentMenu));
             Check(menu.componentMenu == "MofTools/MA Mesh Join by Mof", "Add Componentの英語名");
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(MeshJoin).Assembly);
-            Check(package.displayName == "MA Mesh Join by Mof" && package.version == "0.6.2", "MofToolsパッケージ表示とバージョン");
+            Check(package.displayName == "MA Mesh Join by Mof" && package.version == "0.6.3", "MofToolsパッケージ表示とバージョン");
             string scriptPath = "Packages/" + package.name + "/Mesh Join/Runtime/MeshJoin.cs";
             string iconPath = "Packages/" + package.name + "/Mesh Join/Editor/Icons/MeshJoin.png";
             Check(AssetDatabase.AssetPathToGUID(scriptPath) == "f5094d0c42ae5251ccbbdb59f60ea1fc", "移動後もスクリプトGUIDを維持");
