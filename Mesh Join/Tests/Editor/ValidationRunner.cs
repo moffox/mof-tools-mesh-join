@@ -43,6 +43,7 @@ namespace MofTools.MeshJoin.Tests
             {
                 RunCase("UI設定・言語・アイコン・パッケージ配置", InterfaceSettings);
                 RunCase("境界・UV・法線・ウェイト・BlendShape", Synthetic);
+                RunCase("不足する接線の補完と既存接線の保持", MissingTangents);
                 RunCase("距離外・曖昧参照・Cutter二重処理", Rejections);
                 RunCase("削除で新しくできた切り口への限定", CutBoundary);
                 RunCase("非破壊の面削除プレビュー", FacePreview);
@@ -139,6 +140,41 @@ namespace MofTools.MeshJoin.Tests
             second.Target.Set(plainTarget.gameObject);
             var plain = BoundaryJoin.Merge(plainTarget, part2, second); Own(plain.Mesh);
             Check(plain.Mesh.vertexCount == 6 && plain.WeldedVertices == 2, "属性共通の境界は実際に頂点を統合");
+        }
+
+        private static void MissingTangents()
+        {
+            var root = Root();
+            var target = Quad(root, "Body", 0, false);
+            var source = Quad(root, "Part", 1, true);
+            var join = source.gameObject.AddComponent<MeshJoin>();
+            join.Target.Set(target.gameObject);
+            join.DeleteFaces = false;
+            var authored = new Vector4(0, 1, 0, -1);
+            foreach (bool sourceMissing in new[] { true, false })
+            {
+                var missing = sourceMissing ? source : target;
+                var existing = sourceMissing ? target : source;
+                missing.sharedMesh.tangents = Array.Empty<Vector4>();
+                existing.sharedMesh.tangents = Enumerable.Repeat(authored, 4).ToArray();
+                var mesh = Own(BoundaryJoin.Merge(target, source, join).Mesh);
+                var tangents = mesh.tangents;
+                mesh.RecalculateTangents();
+                var calculated = mesh.tangents;
+                Check(tangents.Length == 8, "両側に接線を出力");
+                for (int i = 0; i < 8; i++)
+                {
+                    bool wasMissing = sourceMissing == (i >= 4);
+                    var expected = wasMissing ? calculated[i] : authored;
+                    Check(Mathf.Abs(tangents[i].w) == 1, "有効な接線を出力");
+                    Check(tangents[i] == expected, "不足分だけUVに沿う接線を生成し、既存の向きと符号を保持");
+                }
+                Check(missing.sharedMesh.tangents.Length == 0, "元Meshに接線を追加しない");
+            }
+            source.sharedMesh.tangents = Array.Empty<Vector4>();
+            target.sharedMesh.tangents = Array.Empty<Vector4>();
+            var withoutTangents = Own(BoundaryJoin.Merge(target, source, join).Mesh);
+            Check(withoutTangents.tangents.Length == 0, "両側に接線がない場合はチャンネルを追加しない");
         }
 
         private static void Rejections()

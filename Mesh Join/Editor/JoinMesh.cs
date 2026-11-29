@@ -94,7 +94,6 @@ namespace MofTools.MeshJoin.Editor
         {
             var mesh = new Mesh { name = name, indexFormat = Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
             mesh.vertices = Positions; mesh.normals = Normals;
-            if (Tangents.Length == Count) mesh.tangents = Tangents;
             if (Colors.Length == Count) mesh.colors = Colors;
             for (int channel = 0; channel < 8; channel++)
             {
@@ -107,6 +106,19 @@ namespace MofTools.MeshJoin.Editor
             using (var weights = new NativeArray<BoneWeight1>(Weights.SelectMany(w => w).ToArray(), Allocator.Temp)) mesh.SetBoneWeights(counts, weights);
             mesh.subMeshCount = Triangles.Count;
             for (int i = 0; i < Triangles.Count; i++) mesh.SetTriangles(Triangles[i], i, false);
+            if (Tangents.Length > 0)
+            {
+                var tangents = Tangents;
+                if (Array.IndexOf(tangents, Vector4.zero) >= 0)
+                {
+                    // Generate on the final topology, but keep authored UV directions and handedness.
+                    mesh.RecalculateTangents();
+                    tangents = mesh.tangents;
+                    for (int i = 0; i < Count; i++)
+                        if (!Tangents[i].Equals(Vector4.zero)) tangents[i] = Tangents[i];
+                }
+                mesh.tangents = tangents;
+            }
             foreach (var shape in Shapes)
                 foreach (var frame in shape.Frames)
                     mesh.AddBlendShapeFrame(shape.Name, frame.Weight, frame.Position, frame.Normal, frame.Tangent);
